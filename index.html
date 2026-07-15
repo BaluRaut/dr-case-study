@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DR Case Study — a 2,000-Engineer SaaS on AWS (Aurora + RDS PostgreSQL)</title>
+<meta name="description" content="A practical, step-by-step disaster-recovery plan for a 2,000-engineer SaaS on AWS — tiered Aurora Global Database + RDS PostgreSQL, a locked-down account with only 2 admins, an immutable cross-account backup vault, and full runbooks for human error, region loss, and account compromise.">
+<style>
+:root{
+  --bg:#0b0e14; --panel:#11151f; --card:#121826; --card2:#0f1420;
+  --border:#242c3d; --border2:#2e3850;
+  --text:#dce3f0; --muted:#8f99ad; --dim:#6b7488;
+  --f1:#fbbf24; --pg:#38bdf8; --aws:#ff9d2e; --ops:#34d399;
+  --green:#4ade80; --red:#f87171; --amber:#fbbf24; --blue:#60a5fa;
+  --k:#ff7b9c; --s:#9ece6a; --key:#7aa2f7; --n:#ff9e64; --com:#565f89; --v:#e0af68; --cmd:#5eead4; --prompt:#565f89; --fn:#c4b5fd;
+}
+*{box-sizing:border-box; margin:0; padding:0}
+html{scroll-behavior:smooth}
+body{
+  background:
+    radial-gradient(1100px 520px at 18% -10%, #2a1c08 0%, transparent 55%),
+    radial-gradient(900px 460px at 85% -8%, #08202e 0%, transparent 55%),
+    var(--bg);
+  color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  line-height:1.6; font-size:16px;
+}
+.wrap{max-width:960px; margin:0 auto; padding:0 20px 80px}
+
+.hero{padding:54px 0 8px; text-align:center}
+.badge{display:inline-block; font-size:.72rem; letter-spacing:.18em; text-transform:uppercase; color:var(--f1); border:1px solid #4d3d1a; background:#211a0b; padding:6px 14px; border-radius:999px; font-weight:600}
+h1{font-size:2.3rem; margin:18px 0 10px; letter-spacing:-.02em; background:linear-gradient(100deg,#ff9d2e,#38bdf8 52%,#34d399); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; line-height:1.12}
+.sub{color:var(--muted); max-width:720px; margin:0 auto; font-size:1.02rem}
+.spec{display:inline-block; margin-top:12px; font-size:.76rem; color:var(--dim); border:1px solid var(--border); background:var(--panel); padding:4px 12px; border-radius:999px}
+
+.toolbar{position:sticky; top:0; z-index:50; display:flex; justify-content:center; gap:8px; padding:10px 0; margin-top:18px; background:linear-gradient(var(--bg) 80%,transparent)}
+.toolbar button{background:var(--panel); color:var(--muted); border:1px solid var(--border); border-radius:8px; padding:6px 13px; font-size:.85rem; cursor:pointer; font-weight:600}
+.toolbar button:hover{color:var(--text); border-color:var(--border2)}
+
+.toc{display:flex; flex-wrap:wrap; gap:7px; justify-content:center; margin:22px 0 10px}
+.toc a{display:inline-flex; align-items:center; gap:7px; text-decoration:none; background:var(--panel); border:1px solid var(--border); color:var(--muted); font-size:.78rem; padding:5px 11px; border-radius:999px; transition:.15s}
+.toc a b{color:var(--f1); font-size:.72rem}
+.toc a:hover{color:var(--text); border-color:var(--border2); background:#161b28}
+
+h2.sec{margin:56px 0 6px; font-size:1.5rem; letter-spacing:-.01em; display:flex; align-items:baseline; gap:12px}
+h2.sec .n{font-family:ui-monospace,Menlo,monospace; font-size:1rem; color:var(--f1); font-weight:800}
+.lead{color:var(--muted); margin:6px 0 8px; font-size:1rem}
+h3.sub3{margin:26px 0 6px; font-size:1.08rem; color:var(--text)}
+p{margin:10px 0}
+p.body, li{color:#c2ccdb}
+.wrap > p, .sec-body p{color:#c2ccdb}
+a.inline{color:var(--pg)}
+b{color:var(--text)}
+code{font-family:ui-monospace,Menlo,monospace; font-size:.85em; background:#0c1018; border:1px solid var(--border); padding:1px 6px; border-radius:5px; color:#c4b5fd}
+
+.premise{margin:18px 0; padding:18px 20px; background:#1d1012; border:1px solid #43222a; border-left:3px solid var(--red); border-radius:0 12px 12px 0}
+.premise h4{color:#fca5a5; font-size:.95rem; margin-bottom:8px; letter-spacing:.01em}
+.premise p{color:#e6c7cc; font-size:.95rem; margin:8px 0}
+.premise b{color:#fecdd3}
+.premise ul{margin:8px 0 8px 20px}
+.premise li{color:#e6c7cc; margin:4px 0; font-size:.94rem}
+
+.ascii{margin:18px 0; border:1px solid #143045; border-radius:10px; overflow:hidden; background:#08131c}
+.ascii .lbl{font-size:.7rem; letter-spacing:.14em; text-transform:uppercase; font-weight:700; color:var(--pg); background:#0a1a26; padding:6px 14px; border-bottom:1px solid #143045}
+.ascii pre{background:transparent; padding:16px; overflow-x:auto; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.8rem; line-height:1.5; color:#bcd7ea; white-space:pre}
+
+.diagram{margin:18px 0; border:1px solid #22314a; border-radius:10px; overflow:hidden; background:#0c1018}
+.diagram .lbl{font-size:.7rem; letter-spacing:.14em; text-transform:uppercase; font-weight:700; color:var(--ops); background:#0e1a17; padding:6px 14px; border-bottom:1px solid #22314a}
+.diagram .mermaid{padding:18px 12px; text-align:center; overflow-x:auto; min-height:40px}
+.diagram .mermaid svg{max-width:100%; height:auto}
+.diagram .fallback{padding:12px 14px; font-size:.82rem; color:var(--dim)}
+
+.code{margin:14px 0; border:1px solid var(--border); border-radius:10px; overflow:hidden}
+.code-label{font-size:.7rem; letter-spacing:.14em; text-transform:uppercase; font-weight:700; color:var(--dim); background:var(--card2); padding:6px 14px; border-bottom:1px solid var(--border)}
+pre{background:#0c1018; padding:14px 16px; overflow-x:auto; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.84rem; line-height:1.55; color:#c8d3e8}
+.k{color:var(--k)} .s{color:var(--s)} .key{color:var(--key)} .n{color:var(--n)}
+.com{color:var(--com); font-style:italic} .v{color:var(--v)} .cmd{color:var(--cmd); font-weight:600} .prompt{color:var(--prompt)} .fn{color:var(--fn)}
+
+table{border-collapse:collapse; width:100%; margin:16px 0; font-size:.9rem}
+th,td{border:1px solid var(--border); padding:9px 12px; text-align:left; vertical-align:top}
+th{background:var(--card2); color:var(--muted); font-size:.76rem; text-transform:uppercase; letter-spacing:.06em}
+td b{color:var(--text)}
+.t0{color:#fca5a5; font-weight:700} .t1{color:#fcd34d; font-weight:700} .t2{color:#86efac; font-weight:700}
+
+.simple{display:flex; gap:12px; margin:16px 0; padding:14px 16px; background:#0e1a17; border:1px solid #1f3d33; border-left:3px solid #34d399; border-radius:0 10px 10px 0; color:#bfe8d6; font-size:.95rem}
+.simple .ic{font-size:1.15rem}
+.simple b{color:#6ee7b7}
+.simple .tag{display:block; font-size:.66rem; letter-spacing:.1em; text-transform:uppercase; color:#34d399; font-weight:800; margin-bottom:3px}
+
+.gotcha{margin:14px 0; padding:13px 16px; border-radius:0 10px 10px 0; font-size:.93rem; background:#1e1610; border:1px solid #43301a; border-left:3px solid var(--amber); color:#dcc6a4}
+.gotcha b{color:#fcd34d}
+
+.tiers{display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin:18px 0}
+@media(max-width:760px){.tiers{grid-template-columns:1fr}}
+.tier{background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; border-top:3px solid var(--border2)}
+.tier.z0{border-top-color:#f87171} .tier.z1{border-top-color:#fbbf24} .tier.z2{border-top-color:#4ade80}
+.tier h5{font-size:.7rem; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); font-weight:800; margin-bottom:4px}
+.tier .name{font-weight:700; font-size:1.02rem; margin-bottom:8px}
+.tier .kv{font-size:.86rem; color:#c2ccdb; margin:3px 0}
+.tier .kv b{color:var(--text)}
+
+details.runbook{background:var(--card); border:1px solid var(--border); border-radius:14px; margin:14px 0; overflow:hidden}
+details.runbook[open]{border-color:var(--border2)}
+details.runbook > summary{list-style:none; cursor:pointer; padding:16px 20px; display:flex; align-items:baseline; gap:13px; user-select:none}
+details.runbook > summary::-webkit-details-marker{display:none}
+details.runbook > summary:hover{background:var(--card2)}
+.rb-tag{font-family:ui-monospace,Menlo,monospace; font-weight:800; font-size:.9rem; color:var(--ops); min-width:26px}
+.rb-ttl{font-weight:700; font-size:1.05rem; flex:1}
+.rb-meta{font-size:.7rem; color:var(--dim); white-space:nowrap; border:1px solid var(--border); border-radius:999px; padding:2px 9px}
+.chev{color:var(--dim); transition:.2s; font-size:.8rem}
+details[open] .chev{transform:rotate(90deg)}
+.rb-body{padding:6px 22px 22px; border-top:1px solid var(--border)}
+.rb-body .trigger{color:var(--muted); font-size:.94rem; margin:12px 0}
+.rb-body .trigger b{color:#fca5a5}
+ol.steps{margin:14px 0 6px 0; padding:0; list-style:none; counter-reset:step}
+ol.steps > li{position:relative; margin:0 0 14px 0; padding:0 0 0 42px; color:#c2ccdb}
+ol.steps > li::before{counter-increment:step; content:counter(step); position:absolute; left:0; top:0; width:28px; height:28px; border-radius:8px; background:var(--card2); border:1px solid var(--border2); color:var(--ops); font-family:ui-monospace,Menlo,monospace; font-weight:800; font-size:.82rem; display:flex; align-items:center; justify-content:center}
+ol.steps > li b{color:var(--text)}
+.timeline{font-family:ui-monospace,Menlo,monospace; font-size:.82rem; color:#bcd7ea}
+
+.scorecard{background:var(--card); border:1px solid var(--border); border-radius:14px; padding:8px 20px 16px; margin:16px 0}
+.scorecard .row{display:flex; gap:12px; align-items:flex-start; padding:11px 0; border-bottom:1px solid var(--border); font-size:.94rem; color:#c2ccdb}
+.scorecard .row:last-child{border-bottom:0}
+.scorecard .box{color:var(--ops); font-weight:800; font-family:ui-monospace,Menlo,monospace}
+
+footer{margin-top:60px; text-align:center; color:var(--dim); font-size:.85rem; line-height:1.7}
+footer a{color:var(--muted)}
+
+/*mobile-fullbleed*/
+@media(max-width:600px){
+  .wrap{padding-left:0;padding-right:0}
+  .hero,.toolbar,.toc,h2.sec,h3.sub3,.wrap>p,.lead{padding-left:15px;padding-right:15px}
+  details.runbook,.scorecard{border-left:0;border-right:0;border-radius:0}
+  .premise{margin-left:8px;margin-right:8px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <span class="badge">Case Study · Disaster Recovery · AWS · PostgreSQL</span>
+  <h1>DR for a 2,000-Engineer SaaS on AWS</h1>
+  <p class="sub">A practical, step-by-step disaster-recovery plan for <b>NimbusPay</b> — a fintech running <b>Aurora + RDS PostgreSQL</b>, with a locked-down account (2 admins among 2,000 engineers), an immutable cross-account backup vault, and runbooks for every disaster that actually happens.</p>
+  <div class="spec">A worked application of the PostgreSQL Disaster Recovery playbook — swap in your own numbers</div>
+</header>
+
+<div class="toolbar">
+  <button onclick="fz(-1)">A−</button>
+  <button onclick="fz(0)">A</button>
+  <button onclick="fz(1)">A+</button>
+  <button onclick="toggleAll(true)">Expand runbooks</button>
+  <button onclick="toggleAll(false)">Collapse</button>
+</div>
+
+<nav class="toc">
+  <a href="#s0"><b>0</b>The company &amp; the premise</a>
+  <a href="#s1"><b>1</b>Classify: RPO/RTO tiers</a>
+  <a href="#s2"><b>2</b>The architecture</a>
+  <a href="#s3"><b>3</b>Backup &amp; replication design</a>
+  <a href="#s4"><b>4</b>Hardening the account</a>
+  <a href="#s5"><b>5</b>The runbooks</a>
+  <a href="#s6"><b>6</b>Drill calendar</a>
+  <a href="#s7"><b>7</b>Readiness scorecard</a>
+</nav>
+
+<main>
+
+<h2 class="sec" id="s0"><span class="n">0</span>The company &amp; the premise</h2>
+<p class="lead">Meet <b>NimbusPay</b>: a payments SaaS, ~2,000 engineers, running on AWS in <code>us-east-1</code> with <code>us-west-2</code> as the DR region. The AWS org is tightly held — only <b>2 DevOps/platform admins</b> have elevated access; the other ~1,998 engineers deploy through CI/CD and never touch the console. Their starting belief: <i>"our account can't really be hacked — almost nobody can get in."</i></p>
+
+<div class="premise">
+  <h4>⚠️ Addressing the premise: "only 2 people have access, so it can't be hacked"</h4>
+  <p>Tight access is <b>genuinely excellent</b> — it makes account compromise <i>unlikely</i>, and it lets us weight this whole plan toward NimbusPay's far more probable disasters (human error and region outages). But DR must treat compromise as <b>possible anyway</b>, because "only 2 people" is not the same as "no way in":</p>
+  <ul>
+    <li>An admin's <b>long-lived access key</b> leaks in a repo, a laptop, or a <code>.env</code> — the #1 cloud breach cause.</li>
+    <li>An admin gets <b>phished</b> (or their SSO session token is stolen) — 2 targets is a smaller haystack, not an impossible one.</li>
+    <li>A <b>CI/CD role</b> that 1,998 engineers can trigger is over-permissioned and can delete data — the "2 admins" fact is irrelevant to it.</li>
+    <li>A <b>malicious or coerced insider</b> among the 2 (or anyone who can assume their role) acts deliberately.</li>
+    <li>A <b>supply-chain compromise</b> (a poisoned dependency in the deploy pipeline) runs with pipeline privileges.</li>
+  </ul>
+  <p>So the plan does two things at once: <b>make compromise genuinely hard</b> (Section 4), <i>and</i> <b>make sure NimbusPay survives it if it happens anyway</b> — via one immutable, cross-account backup copy the production credentials cannot delete (Sections 3–4, Runbook D). That copy costs a few dollars a month; skipping it is what turns a bad day into "pay the ransom."</p>
+</div>
+
+<div class="simple"><span class="ic">🧭</span><div><span class="tag">How to read this</span>Sections <b>1–4</b> are the <b>design</b> (classify the data, draw the architecture, set up backups, harden the account). Section <b>5</b> is the <b>runbooks</b> — the exact steps to run when a specific disaster hits. Sections <b>6–7</b> keep it honest with drills and a scorecard. Every command is illustrative; adapt identifiers to your environment.</div></div>
+
+<h2 class="sec" id="s1"><span class="n">1</span>Classify — RPO/RTO per data tier</h2>
+<p class="lead">DR starts by refusing to treat all data the same. NimbusPay splits its PostgreSQL into three tiers, each with its own targets and therefore its own (very different) budget. This single table drives every later decision.</p>
+
+<div class="tiers">
+  <div class="tier z0">
+    <h5>Tier 0 · critical</h5>
+    <div class="name">Payments ledger</div>
+    <div class="kv"><b>Engine:</b> Aurora PostgreSQL</div>
+    <div class="kv"><b>RPO:</b> ≤ 5 seconds</div>
+    <div class="kv"><b>RTO:</b> ≤ 5 minutes</div>
+    <div class="kv"><b>Pattern:</b> Global Database (active-passive, 2 regions)</div>
+  </div>
+  <div class="tier z1">
+    <h5>Tier 1 · core</h5>
+    <div class="name">Core app DB</div>
+    <div class="kv"><b>Engine:</b> RDS PostgreSQL</div>
+    <div class="kv"><b>RPO:</b> ≤ 1 minute</div>
+    <div class="kv"><b>RTO:</b> ≤ 30 minutes</div>
+    <div class="kv"><b>Pattern:</b> Multi-AZ + cross-region read replica (warm standby)</div>
+  </div>
+  <div class="tier z2">
+    <h5>Tier 2 · internal</h5>
+    <div class="name">Analytics / internal</div>
+    <div class="kv"><b>Engine:</b> RDS PostgreSQL</div>
+    <div class="kv"><b>RPO:</b> ≤ 24 hours</div>
+    <div class="kv"><b>RTO:</b> ≤ 4 hours</div>
+    <div class="kv"><b>Pattern:</b> Single-AZ + PITR + nightly snapshot (backup &amp; restore)</div>
+  </div>
+</div>
+
+<table>
+<tr><th>Tier</th><th>Data</th><th>RPO</th><th>RTO</th><th>DR pattern</th><th>Monthly cost weight</th></tr>
+<tr><td class="t0">0</td><td>Payments ledger (money movement)</td><td>≤ 5s</td><td>≤ 5m</td><td>Aurora Global Database, 2 regions</td><td>$$$$</td></tr>
+<tr><td class="t1">1</td><td>Core app (users, orders, config)</td><td>≤ 1m</td><td>≤ 30m</td><td>RDS Multi-AZ + cross-region replica</td><td>$$$</td></tr>
+<tr><td class="t2">2</td><td>Analytics, internal tools, logs</td><td>≤ 24h</td><td>≤ 4h</td><td>RDS single-AZ + PITR + nightly snapshot</td><td>$</td></tr>
+</table>
+
+<div class="gotcha"><b>Gotcha:</b> the mistake here is a single company-wide RPO/RTO — either you overspend making analytics active-active, or you underspend and put the ledger on nightly restore. Tiering is what makes DR affordable: NimbusPay pays for near-zero data loss <i>only</i> on the money that can't be lost, and lets the internal dashboards tolerate a nightly restore.</div>
+
+<h2 class="sec" id="s2"><span class="n">2</span>The architecture — two regions, two accounts</h2>
+<p class="lead">The two ideas that shape everything: a second <b>region</b> (survives a regional outage) and a second, isolated <b>account</b> (survives a compromise of the production account). Backups land in both.</p>
+
+<div class="ascii"><div class="lbl">NimbusPay DR topology</div><pre>  ┌─ AWS ORG ──────────────────────────────────────────────────────────────┐
+  │                                                                          │
+  │  APP ACCOUNT  (workloads; CI/CD deploys here)                            │
+  │  ┌──────────────── us-east-1 (PRIMARY) ────────────┐   us-west-2 (DR)    │
+  │  │ Tier0  Aurora ledger  (writer) ═══Global DB═════╪══► Aurora secondary │
+  │  │ Tier1  RDS core  Multi-AZ (a+b) ──async repl────╪══► RDS read replica │
+  │  │ Tier2  RDS analytics (single-AZ) + PITR         │                     │
+  │  └────────────────────────┬────────────────────────┘                     │
+  │                daily snapshots + continuous backup                        │
+  │                           ▼                                               │
+  │  BACKUP ACCOUNT  (no standing human access · separate credentials)        │
+  │  ┌────────────────────────────────────────────────────────────────────┐ │
+  │  │ AWS Backup vault  —  Vault Lock (WORM, immutable)                    │ │
+  │  │ copies in us-east-1 AND us-west-2 · own KMS keys                     │ │
+  │  │ PROD credentials CANNOT delete these  ← survives ransomware (Runbook D)│ │
+  │  └────────────────────────────────────────────────────────────────────┘ │
+  └──────────────────────────────────────────────────────────────────────────┘
+   region loss → fail over to us-west-2   ·   account compromise → restore from BACKUP ACCOUNT</pre></div>
+
+<div class="simple"><span class="ic">🧱</span><div><span class="tag">Why two accounts, not just two regions</span>A second <b>region</b> saves you from a regional outage — but if an attacker (or a bad admin action) compromises the <i>production account</i>, they can delete the database <i>and</i> its snapshots in that account, in every region, in one sweep. The second <b>account</b> — with its own credentials that production never holds, and a Vault Lock that makes backups un-deletable — is the copy that survives that. Two regions and two accounts defend two different disasters.</div></div>
+
+<h3 class="sub3">The same architecture, three ways</h3>
+<p class="body">The ASCII map above is the quick glance. Here are two more lenses: an <b>entity diagram</b> of how the DR objects relate, and a <b>sequence diagram</b> of the region-failover choreography (Runbook C) as it actually plays out.</p>
+
+<div class="diagram">
+  <div class="lbl">Entity diagram — the DR object model</div>
+  <div class="mermaid">
+erDiagram
+    ORG ||--o{ ACCOUNT : contains
+    ACCOUNT ||--o{ REGION : "operates in"
+    REGION ||--o{ DB_CLUSTER : hosts
+    DB_CLUSTER ||--|{ DB_INSTANCE : runs
+    GLOBAL_CLUSTER ||--o{ DB_CLUSTER : spans
+    DB_CLUSTER ||--o{ RECOVERY_POINT : "backed up as"
+    BACKUP_VAULT ||--o{ RECOVERY_POINT : stores
+    RECOVERY_POINT }o--|| KMS_KEY : "encrypted by"
+    ACCOUNT {
+        string account_id
+        string type "app or backup"
+    }
+    REGION {
+        string name "us-east-1 or us-west-2"
+        string role "primary or DR"
+    }
+    DB_CLUSTER {
+        string id
+        string engine "aurora or rds-postgres"
+        string tier "0 or 1 or 2"
+    }
+    BACKUP_VAULT {
+        string name
+        string lock "compliance WORM"
+        int min_retention_days
+    }
+    RECOVERY_POINT {
+        string arn
+        datetime created_at
+        bool immutable
+    }
+    KMS_KEY {
+        string arn
+        string region
+    }
+  </div>
+  <div class="fallback">Renders with Mermaid. If your network blocks the CDN, the ASCII topology above and the runbooks carry the same information.</div>
+</div>
+
+<div class="diagram">
+  <div class="lbl">Sequence diagram — Runbook C, region failover</div>
+  <div class="mermaid">
+sequenceDiagram
+    autonumber
+    participant Mon as Monitoring
+    participant Eng as On-call
+    participant Appr as Approver
+    participant Aurora as Aurora Global ledger
+    participant RDS as RDS replica core
+    participant App as Applications
+    Mon->>Eng: ALARM — us-east-1 unreachable
+    Eng->>Appr: confirm regional outage, request cutover
+    Appr-->>Eng: approve failover
+    Eng->>Aurora: failover-global-cluster, promote us-west-2
+    Aurora-->>Eng: us-west-2 is now the writer
+    Eng->>RDS: promote-read-replica core-west
+    RDS-->>Eng: standalone primary in us-west-2
+    Eng->>App: flip Route53 + DB secret, recycle pools
+    App->>Aurora: writes now land in us-west-2
+    App->>RDS: writes now land in us-west-2
+    Eng->>App: run smoke tests + ledger checks
+    App-->>Eng: healthy
+    Eng->>Mon: declare recovered, update status page
+    Note over Eng,App: RTO ~15 min · RPO ~seconds ledger / ≤1 min core
+  </div>
+  <div class="fallback">Renders with Mermaid. The same flow is in Runbook C's timeline and numbered steps.</div>
+</div>
+
+<div class="simple"><span class="ic">🖼️</span><div><span class="tag">Three views, one system</span>The <b>ASCII</b> map is for a glance in a terminal or a text runbook; the <b>entity diagram</b> shows what relates to what — one org → two accounts → regions → clusters → instances, and one vault → many immutable recovery points; the <b>sequence diagram</b> shows who does what, in order, during a failover. Same architecture, three lenses.</div></div>
+
+<h2 class="sec" id="s3"><span class="n">3</span>Backup &amp; replication design — per tier</h2>
+<p class="lead">Now build each tier to its targets. The rule from the playbook holds throughout: <b>replication buys RTO, backups buy RPO and undo mistakes</b> — every tier needs both, and one immutable copy lives in the backup account.</p>
+
+<h3 class="sub3">Tier 0 — Aurora Global Database (the ledger)</h3>
+<p class="body">A single Aurora cluster spanning <code>us-east-1</code> (writer) and <code>us-west-2</code> (read-only secondary), replicated at the storage layer with typically sub-second lag. Continuous backup gives PITR; a secondary region gives seconds-RPO failover.</p>
+<div class="code"><div class="code-label">Aurora Global Database — span two regions</div><pre class="sh"># wrap the primary cluster in a global cluster
+$ aws rds create-global-cluster --global-cluster-identifier nimbus-ledger-global \
+    --source-db-cluster-identifier arn:aws:rds:us-east-1:APP:cluster:nimbus-ledger
+
+# attach a secondary region (read-only, promotable in ~1 min)
+$ aws rds create-db-cluster --region us-west-2 \
+    --db-cluster-identifier nimbus-ledger-west \
+    --global-cluster-identifier nimbus-ledger-global --engine aurora-postgresql
+$ aws rds create-db-instance --region us-west-2 \
+    --db-instance-identifier nimbus-ledger-west-1 \
+    --db-cluster-identifier nimbus-ledger-west --engine aurora-postgresql \
+    --db-instance-class db.r6g.xlarge
+
+# watch cross-region replication lag = the ledger's real RPO (alarm if &gt; 5s)
+$ aws cloudwatch put-metric-alarm --alarm-name ledger-global-lag \
+    --namespace AWS/RDS --metric-name AuroraGlobalDBReplicationLag \
+    --threshold 5000 --comparison-operator GreaterThanThreshold ...  # ms</pre></div>
+
+<h3 class="sub3">Tier 1 — RDS Multi-AZ + cross-region read replica (core app)</h3>
+<p class="body">Multi-AZ gives automatic in-region failover (HA); a cross-region read replica in <code>us-west-2</code> is the warm standby you promote if the whole region is lost. Automated backups (14-day retention) provide PITR for mistakes.</p>
+<div class="code"><div class="code-label">RDS core — Multi-AZ, PITR window, and a warm DR replica</div><pre class="sh"># in-region HA + a 14-day PITR window
+$ aws rds modify-db-instance --db-instance-identifier nimbus-core \
+    --multi-az --backup-retention-period 14 --apply-immediately
+
+# cross-region read replica = warm standby for a regional failover
+$ aws rds create-db-instance-read-replica \
+    --db-instance-identifier nimbus-core-west \
+    --source-db-instance-identifier arn:aws:rds:us-east-1:APP:db:nimbus-core \
+    --region us-west-2 --db-instance-class db.r6g.xlarge   # size for FULL load
+
+# alarm on replica lag = the core app's regional RPO (alarm if &gt; 60s)
+$ aws cloudwatch put-metric-alarm --alarm-name core-replica-lag \
+    --namespace AWS/RDS --metric-name ReplicaLag --threshold 60 ...</pre></div>
+
+<h3 class="sub3">Tier 2 — PITR + nightly snapshot (analytics)</h3>
+<p class="body">No standby needed. Automated backups give a PITR window; a nightly snapshot is copied out to the backup account. On disaster, restore into a new instance — hours of RTO is acceptable here.</p>
+
+<h3 class="sub3">The immutable copy — AWS Backup, cross-account, Vault Lock</h3>
+<p class="body">This is the linchpin that survives ransomware and account compromise. A central <b>AWS Backup</b> plan copies every tier's recovery points into a vault in the <b>separate backup account</b>, in <i>both</i> regions, and <b>Vault Lock (compliance mode)</b> makes them immutable — <i>nobody</i>, not even the backup account's own admin, can delete them before retention expires.</p>
+<div class="code"><div class="code-label">Central backups into an immutable, cross-account vault</div><pre class="sh"># (in the BACKUP account) a locked vault — WORM, un-deletable within retention
+$ aws backup create-backup-vault --backup-vault-name nimbus-dr-vault \
+    --encryption-key-arn arn:aws:kms:us-east-1:BACKUP:key/dr-key
+$ aws backup put-backup-vault-lock-configuration \
+    --backup-vault-name nimbus-dr-vault \
+    --min-retention-days 35 --max-retention-days 3650 --changeable-for-days 3
+#   compliance-mode lock: after the 3-day window, the lock ITSELF can't be removed
+
+# (org-level) a backup plan that copies each tier's recovery points
+#   cross-ACCOUNT (into nimbus-dr-vault) AND cross-REGION (us-west-2)
+$ aws backup create-backup-plan --backup-plan file://plan.json
+#   rules: ledger hourly (35d) · core every 6h (35d) · analytics daily (35d)
+#   each rule: CopyActions → [ backup-account vault (us-east-1), (us-west-2) ]</pre></div>
+
+<div class="simple"><span class="ic">🔐</span><div><span class="tag">The one copy that always survives</span>Everything else — the Aurora secondary, the RDS replica, the automated snapshots — lives in the <b>production account</b>, so a full account compromise can reach them. The <b>Vault-Locked copy in the backup account</b> is the exception: production has no credentials there, and compliance-mode Vault Lock means even the backup account can't delete it early. It's the difference between Runbook D being "restore and move on" versus "there is nothing left." It costs a few dollars a month.</div></div>
+
+<div class="gotcha"><b>Gotcha:</b> AWS Backup Vault Lock has two modes — <b>governance</b> (a privileged role <i>can</i> still remove the lock) and <b>compliance</b> (nobody can, ever, until retention expires). For a ransomware defense you want <b>compliance mode</b> — governance mode is defeated by the very admin-level compromise you're defending against. Set a short <code>changeable-for-days</code> grace window to catch config mistakes, then it's truly immutable.</div>
+
+<h2 class="sec" id="s4"><span class="n">4</span>Hardening the account — the real answer to "can it be hacked?"</h2>
+<p class="lead">NimbusPay's instinct (few people = safe) is <i>half</i> the answer. The other half is making the access those few people have genuinely hard to steal or misuse, and ensuring the blast radius is bounded when something slips. Here's the design that earns the confidence they already feel.</p>
+
+<h3 class="sub3">Identity — remove the things that leak</h3>
+<p class="body">The most common cloud breach is a leaked long-lived key, so NimbusPay has none. Humans log in through <b>IAM Identity Center (SSO)</b> with <b>mandatory phishing-resistant MFA</b> and short sessions; there are <b>no IAM users and no long-lived access keys</b> anywhere.</p>
+<div class="code"><div class="code-label">No standing keys; short, MFA-backed, federated sessions</div><pre class="sh"># humans: federated SSO, hardware/passkey MFA, 1-hour sessions — nothing to leak
+#   (IAM Identity Center; permission sets, not IAM users)
+
+# machines/CI: short-lived roles via OIDC — NO stored AWS keys in CI
+#   GitHub Actions assumes a role scoped to DEPLOY, with NO snapshot/db-delete
+$ aws iam create-role --role-name ci-deploy \
+    --assume-role-policy-document file://github-oidc-trust.json
+#   trust: token.actions.githubusercontent.com, locked to the repo + branch
+#   permissions: ecs/eks deploy + read; explicitly DENY rds:Delete*, backup:Delete*
+
+# find and kill any legacy long-lived keys (they shouldn't exist)
+$ aws iam list-access-keys --user-name ANY   # target: zero human/CI access keys</pre></div>
+
+<h3 class="sub3">Guardrails — make destruction structurally impossible</h3>
+<p class="body">Even a compromised admin shouldn't be able to erase the backups. <b>Service Control Policies (SCPs)</b> at the org level <i>deny</i> the destructive actions outright — a permission no principal in the app account can be granted, no matter what.</p>
+<div class="code"><div class="code-label">Org SCP — nobody in the app account can delete backups</div><pre class="js">{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "DenyBackupDestruction",
+    "Effect": "Deny",
+    "Action": [
+      "rds:DeleteDBClusterSnapshot",
+      "rds:DeleteDBSnapshot",
+      "backup:DeleteRecoveryPoint",
+      "backup:DeleteBackupVault",
+      "backup:PutBackupVaultLockConfiguration",
+      "kms:ScheduleKeyDeletion",
+      "kms:DisableKey"
+    ],
+    "Resource": "*"
+  }]
+}
+</pre></div>
+<p class="body">The backup account is <b>separate and has no standing human access at all</b> — access requires a logged, approved break-glass elevation. So even total compromise of the app account cannot reach the locked vault.</p>
+
+<h3 class="sub3">Detection &amp; break-glass</h3>
+<p class="body"><b>CloudTrail</b> (org-wide, to a locked S3 bucket) and <b>GuardDuty</b> watch for the signals of compromise — anomalous API calls, snapshot deletes attempts, logins from new geographies, root usage. A documented <b>break-glass</b> role (rarely used, heavily alarmed, MFA + approval) exists for the genuine emergency.</p>
+<div class="code"><div class="code-label">Watch for the compromise you hope never comes</div><pre class="sh"># org-wide audit trail to a locked bucket in the backup account
+$ aws cloudtrail create-trail --name org-trail --is-organization-trail \
+    --s3-bucket-name nimbus-audit-locked --is-multi-region-trail
+
+# threat detection on the API plane
+$ aws guardduty create-detector --enable
+
+# alarm on the actions that mean "someone is trying to destroy our recovery"
+#   any Delete* on snapshots/vaults · root login · MFA disabled · new-region API
+$ aws cloudwatch put-metric-alarm --alarm-name snapshot-delete-attempt ...  # → page</pre></div>
+
+<div class="gotcha"><b>Gotcha:</b> the belief "only 2 people have access" quietly ignores the <b>CI/CD role</b> that all 2,000 engineers can trigger. If that deploy role can run migrations or touch the database, then effectively 2,000 people (plus anyone who compromises the pipeline) can harm your data — the "2 admins" number is a comforting distraction. Scope the CI role to deploy-and-read only, deny it destructive database and backup actions, and require a separate, human-approved, MFA-gated path for anything that can delete data.</div>
+
+<h2 class="sec" id="s5"><span class="n">5</span>The runbooks — step by step</h2>
+<p class="lead">Five disasters, five procedures. Each starts with the trigger, then the exact ordered steps. In a real incident the on-call engineer opens the matching runbook and follows it verbatim — no improvising. Expand each one.</p>
+
+<details class="runbook" id="rbA">
+<summary><span class="rb-tag">A</span><span class="rb-ttl">Human error — a bad DELETE or migration</span><span class="rb-meta">most common</span><span class="chev">▶</span></summary>
+<div class="rb-body">
+<p class="trigger"><b>Trigger:</b> a migration or query damaged/deleted data (e.g. <code>DELETE</code> without a <code>WHERE</code>) at a known time. Replicas already copied it — so this is a <b>backup</b> problem (PITR), not a failover.</p>
+<ol class="steps">
+<li><b>Stop the bleeding.</b> Kill the offending job; put the affected service in maintenance if writes are still corrupting data. Pin the <b>exact time of harm</b> from CloudTrail / the app audit log — e.g. <code>2026-07-15 14:07:03Z</code>.</li>
+<li><b>Restore to a NEW instance, just before the harm.</b> Core (RDS): <code>aws rds restore-db-instance-to-point-in-time --source-db-instance-identifier nimbus-core --target-db-instance-identifier nimbus-core-fix --restore-time 2026-07-15T14:07:00Z</code>. Ledger (Aurora): <code>aws rds backtrack-db-cluster</code> if within the Backtrack window, else <code>restore-db-cluster-to-point-in-time</code> into a new cluster.</li>
+<li><b>Validate the restored copy</b> before touching production — row counts, checksums, a smoke test. Confirm the damage is absent and legitimate data is present.</li>
+<li><b>Cut over.</b> Repoint the app to the restored instance (swap the endpoint in the DB-URL secret / rename instances), and recycle connection pools. Keep the damaged instance running for forensics.</li>
+<li><b>Reconcile &amp; close.</b> If good writes happened between the target time and the cutover, replay them from the app's event log where possible; otherwise accept that small RPO gap. Decommission the damaged instance after forensics; run a blameless post-mortem.</li>
+</ol>
+<div class="gotcha"><b>Key point:</b> never recover onto the damaged instance — always restore to a new one and validate first. The failover copies (Aurora secondary, RDS replica) are <i>useless</i> here; they faithfully copied the bad write. Only point-in-time backups undo it.</div>
+</div>
+</details>
+
+<details class="runbook" id="rbB">
+<summary><span class="rb-tag">B</span><span class="rb-ttl">AZ or instance failure (in-region)</span><span class="rb-meta">mostly automatic</span><span class="chev">▶</span></summary>
+<div class="rb-body">
+<p class="trigger"><b>Trigger:</b> a database instance or an entire Availability Zone fails in <code>us-east-1</code>. This is what Multi-AZ and Aurora are <i>built</i> for — your job is mostly to verify, not to act.</p>
+<ol class="steps">
+<li><b>Let it fail over automatically.</b> RDS Multi-AZ promotes the standby in the other AZ (~60–120s); Aurora fails to another AZ replica (~30s). No manual promotion needed.</li>
+<li><b>Verify the endpoint moved.</b> Confirm the RDS/cluster endpoint now resolves to the healthy AZ and the database accepts writes: <code>psql -h nimbus-core... -c "SELECT pg_is_in_recovery();"</code> → <code>f</code> (it's a writer).</li>
+<li><b>Recycle clingy connections.</b> If app pools still dial the old host, restart the app tasks or let pool max-lifetime recycle them. RDS Proxy (if in front) makes this transparent.</li>
+<li><b>Confirm the standby rebuilds.</b> Check that a new standby/replica is being provisioned so you're not left single-AZ. No data recovery is needed — the standby was synchronous.</li>
+</ol>
+<div class="simple"><span class="ic">✅</span><div><span class="tag">The easy one</span>This is the disaster your architecture handles by itself. If a game day shows the app limping for minutes after an AZ failover, the problem is almost always <b>connection pooling / DNS caching</b> (Runbook B step 3), not the database — fix it there.</div></div>
+</div>
+</details>
+
+<details class="runbook" id="rbC">
+<summary><span class="rb-tag">C</span><span class="rb-ttl">Full region outage — us-east-1 is down</span><span class="rb-meta">the big one</span><span class="chev">▶</span></summary>
+<div class="rb-body">
+<p class="trigger"><b>Trigger:</b> <code>us-east-1</code> is impaired region-wide; the primary and its Multi-AZ standby are both unreachable. You fail the whole stack over to <code>us-west-2</code>.</p>
+<div class="ascii"><div class="lbl">Target timeline (rehearsed)</div><pre class="timeline">  T+0   detect (Health + our alarms)        T+8   repoint apps → us-west-2
+  T+2   decide + approver authorizes         T+12  verify (smoke + ledger checks)
+  T+4   fail over Aurora Global (ledger)      T+13  declare recovered + comms
+  T+6   promote RDS replica (core)            later rebuild us-east-1 as secondary
+  target: RTO ~15 min · RPO: ledger ~seconds, core ≤ ~1 min (last replica lag)</pre></div>
+<ol class="steps">
+<li><b>Decide.</b> Confirm it's regional (AWS Health dashboard), that failover criteria are met, and that the replica lag at outage time was within RPO. One named approver authorizes the cutover.</li>
+<li><b>Fail over Tier 0 (ledger).</b> <code>aws rds failover-global-cluster --global-cluster-identifier nimbus-ledger-global --target-db-cluster-identifier arn:aws:rds:us-west-2:APP:cluster:nimbus-ledger-west</code> → the us-west-2 secondary becomes the writer.</li>
+<li><b>Promote Tier 1 (core).</b> <code>aws rds promote-read-replica --db-instance-identifier nimbus-core-west</code> → the cross-region replica becomes a standalone read/write primary.</li>
+<li><b>Fence the old region.</b> Ensure nothing in <code>us-east-1</code> can still take writes when it returns (it's down now; do not let it auto-rejoin as a writer later) — prevents split-brain.</li>
+<li><b>Repoint the apps.</b> Flip the Route 53 records (low TTL) and update the DB-URL secret to the us-west-2 endpoints; recycle app connection pools. This step, not the DB promotion, is usually where the RTO goes.</li>
+<li><b>Verify, then declare.</b> Run smoke tests and ledger balance/consistency checks. Only after they pass, update the status page and notify stakeholders (and start any regulatory notify clock).</li>
+<li><b>Recover the region later.</b> When <code>us-east-1</code> returns, rebuild it as the new secondary and re-establish replication. Do <b>not</b> fail back during peak load; schedule it, and treat it as its own planned change.</li>
+</ol>
+<div class="gotcha"><b>Gotcha:</b> Tier 2 (analytics) has no warm standby — during a regional outage it's simply restored from the vault into us-west-2 when capacity allows (RTO hours, which its tier permits). Don't spend the first 15 minutes on analytics; the ledger and core app come first, exactly as the tiers prescribed.</div>
+</div>
+</details>
+
+<details class="runbook" id="rbD">
+<summary><span class="rb-tag">D</span><span class="rb-ttl">Account compromise / ransomware</span><span class="rb-meta">the premise, handled</span><span class="chev">▶</span></summary>
+<div class="rb-body">
+<p class="trigger"><b>Trigger:</b> the app account is compromised — snapshots being deleted, GuardDuty firing, or an extortion demand. Assume everything in the app account is destroyed or untrustworthy. <b>This is the scenario NimbusPay thought impossible — and the one the backup account exists for.</b></p>
+<ol class="steps">
+<li><b>Contain.</b> This is a security incident first: revoke/disable the compromised identities and kill their sessions, rotate credentials, and pull in security + legal. Do not negotiate; do not trust anything in the app account.</li>
+<li><b>Reach for the untouchable copy.</b> The <b>Vault-Locked recovery points in the backup account are intact</b> — production's credentials were never valid there, and compliance-mode Vault Lock means even the backup account couldn't delete them. The attacker could not reach them.</li>
+<li><b>Restore into clean infrastructure.</b> In a fresh/clean account and region, restore each tier from the vault: <code>aws backup start-restore-job --recovery-point-arn arn:aws:backup:us-west-2:BACKUP:recovery-point:... --iam-role-arn ... --metadata ...</code> — ledger, then core, then analytics.</li>
+<li><b>Validate</b> each restored database (integrity, recent-ness against your RPO), then stand the apps up against the clean environment.</li>
+<li><b>Rotate everything.</b> Every secret, key, and credential is now suspect — rotate all of them. Rebuild the app account's infrastructure from IaC rather than "cleaning" the compromised one.</li>
+<li><b>Close the door &amp; report.</b> Forensics to find the entry vector (leaked key? phished admin? CI role?), fix it, and complete breach notifications per your obligations.</li>
+</ol>
+<div class="gotcha"><b>The payoff:</b> without the cross-account, compliance-mode Vault-Locked copy, this runbook has no step 2 — every backup lived where the attacker could delete it, and the honest options become "pay" or "we've lost the data." That one immutable copy, costing a few dollars a month, is the entire difference. This is why "only 2 people have access" is a reason to feel <i>good</i>, not a reason to skip it.</div>
+</div>
+</details>
+
+<details class="runbook" id="rbE">
+<summary><span class="rb-tag">E</span><span class="rb-ttl">Silent data corruption</span><span class="rb-meta">the sneaky one</span><span class="chev">▶</span></summary>
+<div class="rb-body">
+<p class="trigger"><b>Trigger:</b> checksum failures or an anomaly check reveal data has been silently corrupting — and it has already replicated to standbys and into recent backups.</p>
+<ol class="steps">
+<li><b>Find when it started.</b> Use logs, <code>data_checksums</code> failures, and anomaly signals to bound the <b>start time</b> of corruption. Assume replicas and the most recent backups are already poisoned.</li>
+<li><b>Pick a PITR target BEFORE the corruption began</b> — not the latest backup. This is why retaining enough WAL / a long-enough PITR window matters: the clean point may be further back than you'd like.</li>
+<li><b>Restore to a new instance</b> at that clean target and validate it's actually corruption-free (the checks that first caught it should now pass).</li>
+<li><b>Reconcile</b> the legitimate writes made after the clean point where you can (replay from the app event log); otherwise accept the RPO gap — a known, bounded loss beats keeping corrupt data.</li>
+<li><b>Fix the cause first,</b> then cut over. Corruption is often a bug or bad hardware; resuming without fixing it just re-corrupts the fresh copy.</li>
+</ol>
+<div class="gotcha"><b>Gotcha:</b> corruption is the case that punishes short retention. If you only keep 3 days of PITR but the corruption started 5 days ago, you have <i>no</i> clean point — you'd restore corrupt data. Detection latency (Runbook E step 1) directly adds to loss, which is why <code>data_checksums</code> and anomaly alerts are worth the small overhead.</div>
+</div>
+</details>
+
+<h2 class="sec" id="s6"><span class="n">6</span>Keeping it real — the drill calendar</h2>
+<p class="lead">A DR plan is a hypothesis until it's exercised. NimbusPay puts these on the calendar and treats a failed drill as a real incident to fix.</p>
+<table>
+<tr><th>Cadence</th><th>Exercise</th><th>What it proves</th></tr>
+<tr><td><b>Monthly</b></td><td>Restore a Tier-2 snapshot from the vault into a scratch cluster; validate; <b>time it</b></td><td>Backups actually restore; measures real RTO; catches KMS/permission gaps (Runbook A/E)</td></tr>
+<tr><td><b>Quarterly</b></td><td>Regional game day: fail Tier-1 core to us-west-2 and run Runbook C end to end</td><td>Promotion + app repoint work; measures RTO/RPO; surfaces pool/DNS issues</td></tr>
+<tr><td><b>Quarterly</b></td><td>Aurora Global <i>managed</i> failover test for the ledger</td><td>Tier-0 cross-region failover works within target; app follows the writer</td></tr>
+<tr><td><b>Semi-annual</b></td><td>Account-compromise tabletop + restore from the vault into a clean account (Runbook D)</td><td>The immutable copy is truly reachable and restorable; roles/access are right</td></tr>
+<tr><td><b>Annual</b></td><td>Full DR audit: measured vs target RPO/RTO, SCPs, Vault Lock config, access review</td><td>The whole plan is current; the runbooks aren't stale; nobody's crept in privileges</td></tr>
+</table>
+<div class="simple"><span class="ic">🗓️</span><div><span class="tag">The rule that keeps DR honest</span>Let the <b>on-call engineer</b> (not the DR expert) run the drill from the written runbook. You're testing the <i>plan</i>, not the person — if only one hero can recover the company, that's a DR risk, not a DR plan.</div></div>
+
+<h2 class="sec" id="s7"><span class="n">7</span>Readiness scorecard</h2>
+<p class="lead">Ten yes/no questions. NimbusPay can answer "yes" to all ten — and that, not "only 2 people have access," is what actually makes them safe. Score your own setup against it.</p>
+<div class="scorecard">
+  <div class="row"><span class="box">☑</span><div>Every data tier has a <b>written RPO and RTO</b>, owned by the business.</div></div>
+  <div class="row"><span class="box">☑</span><div>Backups exist in a <b>second region</b> AND a <b>second account</b>.</div></div>
+  <div class="row"><span class="box">☑</span><div>At least one copy is <b>immutable</b> (compliance-mode Vault Lock / Object Lock).</div></div>
+  <div class="row"><span class="box">☑</span><div>Production credentials <b>cannot delete</b> backups (org SCP + separate backup account).</div></div>
+  <div class="row"><span class="box">☑</span><div><b>No long-lived access keys</b>; humans use SSO + phishing-resistant MFA with short sessions.</div></div>
+  <div class="row"><span class="box">☑</span><div>The <b>CI/CD role cannot delete</b> data, snapshots, or vaults (deny-listed, OIDC-scoped).</div></div>
+  <div class="row"><span class="box">☑</span><div><b>Replication lag is alarmed</b> against each tier's RPO target — not just "connected".</div></div>
+  <div class="row"><span class="box">☑</span><div>A <b>restore was performed and timed</b> in the last 30 days (not just "backup succeeded").</div></div>
+  <div class="row"><span class="box">☑</span><div>The <b>runbooks are current</b>, stored <i>outside</i> the systems they recover, and drilled.</div></div>
+  <div class="row"><span class="box">☑</span><div><b>Detection</b> (GuardDuty/CloudTrail) alarms on snapshot/vault <b>deletion attempts</b> and root usage.</div></div>
+</div>
+<div class="gotcha"><b>The one-line takeaway:</b> access control lowers the <i>chance</i> of a compromise; tiered RPO/RTO, an immutable cross-account backup, and rehearsed runbooks lower the <i>cost</i> of every disaster — including the ones access control can't prevent. Do both, and "our account can't be hacked" stops being a hope and becomes a plan you've tested.</div>
+
+</main>
+
+<footer>
+  <p>DR Case Study · NimbusPay — a 2,000-engineer SaaS on AWS · Aurora + RDS PostgreSQL · built for Balasaheb</p>
+  <p style="margin-top:10px"><a href="https://baluraut.github.io/postgres-dr-playbook/">↩ PostgreSQL Disaster Recovery playbook</a> · <a href="https://baluraut.github.io/field-library/">the Field Library</a></p>
+</footer>
+
+</div>
+
+<script>
+let lvl = 0;
+function fz(d){ lvl = d===0?0:Math.max(-2,Math.min(3,lvl+d)); document.documentElement.style.fontSize=(16+lvl*1.5)+"px"; }
+function toggleAll(open){ document.querySelectorAll("details.runbook").forEach(d=>d.open=open); }
+function openTarget(h){ if(!h)return; const el=document.querySelector(h.startsWith("#")?h:"#"+h); if(el&&el.tagName==="DETAILS")el.open=true; }
+document.querySelectorAll(".toc a").forEach(a=>a.addEventListener("click",()=>openTarget(a.getAttribute("href"))));
+openTarget(location.hash);
+const ESC = s => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+function shLine(line){
+  let m = line.match(/^(\s*\$\s+)(\S+)([\s\S]*)$/);
+  if(m){ return '<span class="prompt">'+ESC(m[1])+'</span><span class="cmd">'+ESC(m[2])+"</span>"+ESC(m[3]); }
+  m = line.match(/^(\s*)(#.*)$/);
+  if(m) return ESC(m[1])+'<span class="com">'+ESC(m[2])+"</span>";
+  return ESC(line);
+}
+function hlSh(src){ return src.split("\n").map(shLine).join("\n"); }
+function jsLine(line){
+  let ci=-1, q=null;
+  for(let i=0;i<line.length;i++){
+    const ch=line[i];
+    if(q){ if(ch===q && line[i-1]!=="\\") q=null; }
+    else if(ch==='"'||ch==="'"||ch==="`") q=ch;
+    else if(ch==="/" && line[i+1]==="/"){ ci=i; break; }
+  }
+  let code=line, tail="";
+  if(ci!==-1){ tail='<span class="com">'+ESC(line.slice(ci))+"</span>"; code=line.slice(0,ci); }
+  const re=/(`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(\b(?:const|let|var|function|return|if|else|for|while|await|async|new|class|true|false|null)\b)|(\b\d[\d_.]*\b)/g;
+  let out="", last=0, m;
+  while((m=re.exec(code))){
+    out += ESC(code.slice(last,m.index));
+    const cls = m[1]?"s":m[2]?"k":"n";
+    out += '<span class="'+cls+'">'+ESC(m[0])+"</span>";
+    last = m.index+m[0].length;
+  }
+  out += ESC(code.slice(last));
+  return out + tail;
+}
+function hlJs(src){ return src.split("\n").map(jsLine).join("\n"); }
+document.querySelectorAll("pre.sh").forEach(p=>p.innerHTML=hlSh(p.textContent));
+document.querySelectorAll("pre.js").forEach(p=>p.innerHTML=hlJs(p.textContent));
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mermaid/10.9.1/mermaid.min.js"></script>
+<script>
+(function(){
+  function go(){
+    try{
+      mermaid.initialize({ startOnLoad:false, theme:'dark',
+        themeVariables:{
+          fontFamily:'ui-monospace, Menlo, monospace', fontSize:'14px',
+          background:'#0c1018', primaryColor:'#11151f', primaryTextColor:'#dce3f0',
+          primaryBorderColor:'#2e3850', lineColor:'#8f99ad', secondaryColor:'#0f1420',
+          tertiaryColor:'#0f1420',
+          actorBkg:'#11151f', actorBorder:'#ff9d2e', actorTextColor:'#dce3f0', actorLineColor:'#8f99ad',
+          signalColor:'#8f99ad', signalTextColor:'#bcd7ea', sequenceNumberColor:'#04121c',
+          noteBkgColor:'#1e1610', noteTextColor:'#dcc6a4', noteBorderColor:'#43301a',
+          labelBoxBkgColor:'#11151f', labelBoxBorderColor:'#2e3850', labelTextColor:'#dce3f0',
+          attributeBackgroundColorOdd:'#0f1420', attributeBackgroundColorEven:'#121826'
+        }
+      });
+      var els = document.querySelectorAll('.mermaid');
+      mermaid.run({ nodes: els });
+      // hide the CDN-fallback notes once diagrams render
+      document.querySelectorAll('.diagram .fallback').forEach(function(f){ f.style.display='none'; });
+    }catch(e){ /* CDN unavailable — ASCII topology + runbooks still carry it */ }
+  }
+  if(window.mermaid){ go(); }
+  else{ /* script failed to load; leave fallbacks visible */ }
+})();
+</script>
+</body>
+</html>
